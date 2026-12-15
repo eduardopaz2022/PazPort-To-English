@@ -86,6 +86,8 @@ main{padding:28px 32px 40px;display:flex;flex-direction:column;gap:22px;min-widt
 .tile{border-radius:18px;padding:18px;border:1px solid var(--line);background:#fff;display:flex;flex-direction:column;gap:10px;min-height:168px;text-align:left;color:var(--ink)}
 button.tile:hover{border-color:var(--blue);box-shadow:0 10px 18px rgba(15,45,99,.08)}
 .tile .ic{width:54px;height:54px;font-size:1.4rem}
+.ic.i3{background:none!important}.ic.i3 img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 3px 4px rgba(15,45,99,.12))}
+.tile .ic.i3{width:62px;height:62px}
 .tile b{font-size:1rem}.tile small{color:var(--muted);font-size:.8rem}
 .bar{height:8px;border-radius:8px;background:#E6EEF8;margin-top:auto}.bar i{display:block;height:8px;border-radius:8px}
 aside{background:#fff;border-left:1px solid var(--line);padding:26px 22px;display:flex;flex-direction:column;gap:18px}
@@ -214,22 +216,38 @@ const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good 
 
 /* Study zone topics = the weekly modules. Week 1 is the big review: its words plus last year's units
    (10th reviews 2026 9th, 11th reviews 2026 10th). A week that hasn't opened shows as locked. */
-const LEGACY_SKIP = /🔊|listen|^why |^who |how much money|what does luis|what is carlos|does ana have|why does/i;
+const LEGACY_SKIP = /🔊|listen|^why |^who |how much money|how much was|luis|carlos|sofía|sofia|ana |going to do next/i;
+// The week 1 big review keeps it short: the 10 week-1 words + 10 key words from last year, and 40 questions
+const REVIEW_EXTRA = { "10": ["earache", "backache", "flu", "sneeze", "dizzy", "appointment", "advice", "sweater", "boots", "gloves"], "11": ["loan", "income", "salary", "expenses", "receipt", "discount", "owe", "muscle", "diet", "healthy"] };
+const cleanWord = (t) => String(t).toLowerCase().replace(/[^a-z' -]/g, "").trim();
+function bigReview(grade, w, t) {
+  const legacy = window.STUDY[({ "10": "9", "11": "10" })[grade]] || [], extra = REVIEW_EXTRA[grade] || [];
+  for (const u of legacy) for (const x of u.w) { const k = cleanWord(x.t); if (extra.includes(k) && !t.words.some(y => cleanWord(y.t) === k)) t.words.push({ ...x, t: k }); }
+  const keys = t.words.map(x => cleanWord(x.t));
+  const byUnit = legacy.map(u => u.q.filter(q => q.o && q.o.length > 1 && Number.isInteger(q.a) && !LEGACY_SKIP.test(q.q) && keys.some(k => (q.q + " " + q.o.join(" ")).toLowerCase().includes(k))));
+  const seen = new Set(t.quiz.map(q => q.q));
+  for (let i = 0; t.quiz.length < 40 && i < 60; i++) for (const qs of byUnit) { const q = qs[i]; if (q && !seen.has(q.q) && t.quiz.length < 40) { seen.add(q.q); t.quiz.push(q); } }
+}
 function topics(grade) {
   const out = [];
   for (const w of ((window.WEEKLY || {})[grade] || [])) {
     const open = Date.now() >= Date.parse(w.opens) || OVER.v[grade + "-" + w.wk] === "open";
-    const t = { name: "Week " + w.wk + " · " + w.title, words: w.words.slice(), quiz: w.practice.slice(), locked: !open, opens: w.opens };
-    if (w.wk === 1) {
-      t.name = "Week 1 · Big review of " + ({ "10": "9th", "11": "10th" })[grade] + " grade";
-      for (const u of (window.STUDY[({ "10": "9", "11": "10" })[grade]] || [])) {
-        for (const x of u.w) if (!t.words.some(y => y.t.toLowerCase() === x.t.toLowerCase())) t.words.push(x);
-        t.quiz.push(...u.q.filter(q => q.o && q.o.length > 1 && Number.isInteger(q.a) && !LEGACY_SKIP.test(q.q)));
-      }
-    }
+    const t = { name: "Week " + w.wk + " · " + w.title, words: w.words.slice(), quiz: w.practice.slice(), locked: !open, opens: w.opens, wk: w.wk };
+    if (w.wk === 1) { t.name = "Week 1 · Big review of " + ({ "10": "9th", "11": "10th" })[grade] + " grade"; bigReview(grade, w, t); }
     out.push(t);
   }
   return out;
+}
+const WEEK_ICON = { "10": { 1: "books", 2: "smiling_face_with_smiling_eyes", 3: "yawning_face", 4: "newspaper", 5: "guitar", 6: "spiral_calendar", 7: "parachute" },
+  "11": { 1: "books", 2: "party_popper", 3: "puzzle_piece", 4: "egg", 5: "turtle", 6: "globe_showing_americas", 7: "eye" } };
+// 3D illustrations (Microsoft Fluent Emoji, MIT) replace the one-color icons inside .ic boxes
+const ICON3D = { "fa-rotate": "counterclockwise_arrows_button", "fa-shuffle": "shuffle_tracks_button", "fa-clone": "card_index_dividers", "fa-list-check": "memo", "fa-spell-check": "card_index_dividers",
+  "fa-bullseye": "bullseye", "fa-award": "sports_medal", "fa-lock": "locked", "fa-circle-check": "check_mark_button", "fa-circle-xmark": "cross_mark", "fa-pen-to-square": "pencil", "fa-dumbbell": "notebook",
+  "fa-clipboard-check": "clipboard", "fa-hourglass-half": "hourglass_not_done", "fa-stethoscope": "stethoscope", "fa-keyboard": "keyboard", "fa-ear-listen": "speaker_high_volume", "fa-stopwatch": "stopwatch",
+  "fa-fire": "fire", "fa-calendar-check": "spiral_calendar", "fa-users": "graduation_cap", "fa-chart-line": "chart_increasing", "fa-puzzle-piece": "puzzle_piece" };
+function icons3d(root) {
+  root.querySelectorAll(".ic > i.fas").forEach(i => { const k = [...i.classList].find(c => ICON3D[c]); if (!k) return;
+    const box = i.parentElement; box.classList.add("i3"); box.innerHTML = `<img src="app/icons3d/${ICON3D[k]}.png" alt="">`; });
 }
 const TOPIC_STYLE = [["fa-brain", "#1F5FD1", "#E3EDFF"], ["fa-yin-yang", "#7C5CE0", "#ECE6FD"], ["fa-book-open", "#16A36A", "#DDF6EA"], ["fa-headphones", "#E0861F", "#FFEFD9"], ["fa-spell-check", "#E1484C", "#FDE4E4"], ["fa-comments", "#0E9BB5", "#DDF4F8"]];
 
@@ -344,6 +362,7 @@ function render() {
   </div>
   <div class="mnav">${nav.slice(0, 5).map(n => `<button class="${S.view === n[0] ? "on" : ""}" onclick="go('${n[0]}')"><i class="fas ${n[1]}"></i>${({"Study zone":"Study","My progress":"Progress","Assignments":"Tasks","Audio studio":"Audio","Activities":"Tasks"})[n[2]] || n[2]}</button>`).join("")}
    ${S.teacher ? `<button onclick="switchMode()"><i class="fas ${student ? "fa-chalkboard-user" : "fa-user-graduate"}"></i>${student ? "Teacher" : "Student"}</button>` : `<button onclick="logout()"><i class="fas fa-right-from-bracket"></i>Exit</button>`}</div>`;
+  icons3d($("root"));
   if (page.after) page.after();
 }
 window.refreshTeacher = () => { S.allQuiz = null; S.students = null; S.allDiag = null; render(); };
@@ -378,8 +397,8 @@ function topicTiles(list) {
   return list.map((t, i) => { const [ic, c, cl] = TOPIC_STYLE[i % TOPIC_STYLE.length];
     const m = t.words.filter(w => (S.prog.boxes[wordKey(w)]?.b || 0) >= 3).length;
     const p = t.words.length ? Math.round(100 * m / t.words.length) : 0;
-    if (t.locked) return `<div class="tile" style="opacity:.75;background:#F7F9FC"><div class="ic" style="background:#EEF2F8;color:var(--muted)"><i class="fas fa-lock"></i></div><div><b>${esc(t.name)}</b><br><small>Opens ${fmtDay(t.opens)}</small></div><div class="bar"></div></div>`;
-    return `<button class="tile" onclick="openTopic(${i})"><div class="ic" style="background:${cl};color:${c}"><i class="fas ${ic}"></i></div><div><b>${esc(t.name)}</b><br><small>${t.words.length} words · ${t.quiz.length} questions</small></div><div class="bar"><i style="width:${p}%;background:${c}"></i></div></button>`; }).join("");
+    if (t.locked) return `<div class="tile" style="opacity:.75;background:#F7F9FC"><div class="ic i3" style="position:relative"><img src="app/icons3d/${(WEEK_ICON[S.grade] || {})[t.wk] || "books"}.png" alt="" style="filter:grayscale(.85);opacity:.55"><img src="app/icons3d/locked.png" alt="" style="position:absolute;width:30px;height:30px;right:-6px;bottom:-4px"></div><div><b>${esc(t.name)}</b><br><small>Opens ${fmtDay(t.opens)}</small></div><div class="bar"></div></div>`;
+    return `<button class="tile" onclick="openTopic(${i})"><div class="ic i3"><img src="app/icons3d/${(WEEK_ICON[S.grade] || {})[t.wk] || "books"}.png" alt=""></div><div><b>${esc(t.name)}</b><br><small>${t.words.length} words · ${t.quiz.length} questions</small></div><div class="bar"><i style="width:${p}%;background:${c}"></i></div></button>`; }).join("");
 }
 const PAGES = {
   home() {
@@ -767,7 +786,7 @@ const CHALLENGES = [
   ["spell", "fa-keyboard", "#7C5CE0", "#ECE6FD", "Spelling challenge", "Listen and write the word"],
   ["listen", "fa-ear-listen", "#0E9BB5", "#DDF4F8", "Listen and choose", "Hear the word, pick the meaning"],
   ["speed", "fa-stopwatch", "#E0861F", "#FFEFD9", "Speed round", "60 seconds, as many as you can"],
-  ["order", "fa-shuffle", "#16A36A", "#DDF6EA", "Sentence builder", "Put the words in order"]
+  ["order", "fa-puzzle-piece", "#16A36A", "#DDF6EA", "Sentence builder", "Put the words in order"]
 ];
 function challengeCards() {
   const ok = pool().words.length >= 4;
