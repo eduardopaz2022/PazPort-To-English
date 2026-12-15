@@ -86,6 +86,8 @@ main{padding:28px 32px 40px;display:flex;flex-direction:column;gap:22px;min-widt
 .tile{border-radius:18px;padding:18px;border:1px solid var(--line);background:#fff;display:flex;flex-direction:column;gap:10px;min-height:168px;text-align:left;color:var(--ink)}
 button.tile:hover{border-color:var(--blue);box-shadow:0 10px 18px rgba(15,45,99,.08)}
 .tile .ic{width:54px;height:54px;font-size:1.4rem}
+.ic.i3{background:none!important}.ic.i3 img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 3px 4px rgba(15,45,99,.12))}
+.tile .ic.i3{width:62px;height:62px}
 .tile b{font-size:1rem}.tile small{color:var(--muted);font-size:.8rem}
 .bar{height:8px;border-radius:8px;background:#E6EEF8;margin-top:auto}.bar i{display:block;height:8px;border-radius:8px}
 aside{background:#fff;border-left:1px solid var(--line);padding:26px 22px;display:flex;flex-direction:column;gap:18px}
@@ -173,6 +175,8 @@ td{padding:12px;border-bottom:1px solid var(--line)}
 
 <script src="app/content.js"></script>
 <script src="app/weekly.js"></script>
+<script src="app/weekly-3-7.js"></script>
+<script src="app/diagnostic.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
@@ -210,19 +214,40 @@ function speak(t) { try { const u = new SpeechSynthesisUtterance(t); u.lang = "e
 window.speak = speak;
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 
-/* group the units of a grade into topics ("Not Feeling Good - Block 1" + "Block 2" = one topic) */
+/* Study zone topics = the weekly modules. Week 1 is the big review: its words plus last year's units
+   (10th reviews 2026 9th, 11th reviews 2026 10th). A week that hasn't opened shows as locked. */
+const LEGACY_SKIP = /🔊|listen|^why |^who |how much money|how much was|luis|carlos|sofía|sofia|ana |going to do next/i;
+// The week 1 big review keeps it short: the 10 week-1 words + 10 key words from last year, and 40 questions
+const REVIEW_EXTRA = { "10": ["earache", "backache", "flu", "sneeze", "dizzy", "appointment", "advice", "sweater", "boots", "gloves"], "11": ["loan", "income", "salary", "expenses", "receipt", "discount", "owe", "muscle", "diet", "healthy"] };
+const cleanWord = (t) => String(t).toLowerCase().replace(/[^a-z' -]/g, "").trim();
+function bigReview(grade, w, t) {
+  const legacy = window.STUDY[({ "10": "9", "11": "10" })[grade]] || [], extra = REVIEW_EXTRA[grade] || [];
+  for (const u of legacy) for (const x of u.w) { const k = cleanWord(x.t); if (extra.includes(k) && !t.words.some(y => cleanWord(y.t) === k)) t.words.push({ ...x, t: k }); }
+  const keys = t.words.map(x => cleanWord(x.t));
+  const byUnit = legacy.map(u => u.q.filter(q => q.o && q.o.length > 1 && Number.isInteger(q.a) && !LEGACY_SKIP.test(q.q) && keys.some(k => (q.q + " " + q.o.join(" ")).toLowerCase().includes(k))));
+  const seen = new Set(t.quiz.map(q => q.q));
+  for (let i = 0; t.quiz.length < 40 && i < 60; i++) for (const qs of byUnit) { const q = qs[i]; if (q && !seen.has(q.q) && t.quiz.length < 40) { seen.add(q.q); t.quiz.push(q); } }
+}
 function topics(grade) {
   const out = [];
-  for (const w of ((window.WEEKLY || {})[grade] || [])) if (Date.now() >= Date.parse(w.opens) || OVER.v[grade + "-" + w.wk] === "open") out.push({ name: "Week " + w.wk + " · " + w.title, words: w.words.slice(), quiz: w.practice.slice() });
-  // 2027: 10th graders review last year's 9th units, 11th graders last year's 10th units
-  for (const u of (window.STUDY[({ "10": "9", "11": "10" })[grade]] || [])) {
-    const name = u.n.replace(/ - Block \d+$/, "");
-    let t = out.find(x => x.name === name);
-    if (!t) { t = { name, words: [], quiz: [] }; out.push(t); }
-    for (const w of u.w) if (!t.words.some(x => x.t.toLowerCase() === w.t.toLowerCase())) t.words.push(w);
-    t.quiz.push(...u.q.filter(q => q.o && q.o.length > 1 && Number.isInteger(q.a)));
+  for (const w of ((window.WEEKLY || {})[grade] || [])) {
+    const open = Date.now() >= Date.parse(w.opens) || OVER.v[grade + "-" + w.wk] === "open";
+    const t = { name: "Week " + w.wk + " · " + w.title, words: w.words.slice(), quiz: w.practice.slice(), locked: !open, opens: w.opens, wk: w.wk };
+    if (w.wk === 1) { t.name = "Week 1 · Big review of " + ({ "10": "9th", "11": "10th" })[grade] + " grade"; bigReview(grade, w, t); }
+    out.push(t);
   }
-  return out.filter(t => t.words.length || t.quiz.length);
+  return out;
+}
+const WEEK_ICON = { "10": { 1: "books", 2: "smiling_face_with_smiling_eyes", 3: "yawning_face", 4: "newspaper", 5: "guitar", 6: "spiral_calendar", 7: "parachute" },
+  "11": { 1: "books", 2: "party_popper", 3: "puzzle_piece", 4: "egg", 5: "turtle", 6: "globe_showing_americas", 7: "eye" } };
+// 3D illustrations (Microsoft Fluent Emoji, MIT) replace the one-color icons inside .ic boxes
+const ICON3D = { "fa-rotate": "counterclockwise_arrows_button", "fa-shuffle": "shuffle_tracks_button", "fa-clone": "card_index_dividers", "fa-list-check": "memo", "fa-spell-check": "card_index_dividers",
+  "fa-bullseye": "bullseye", "fa-award": "sports_medal", "fa-lock": "locked", "fa-circle-check": "check_mark_button", "fa-circle-xmark": "cross_mark", "fa-pen-to-square": "pencil", "fa-dumbbell": "notebook",
+  "fa-clipboard-check": "clipboard", "fa-hourglass-half": "hourglass_not_done", "fa-stethoscope": "stethoscope", "fa-keyboard": "keyboard", "fa-ear-listen": "speaker_high_volume", "fa-stopwatch": "stopwatch",
+  "fa-fire": "fire", "fa-calendar-check": "spiral_calendar", "fa-users": "graduation_cap", "fa-chart-line": "chart_increasing", "fa-puzzle-piece": "puzzle_piece" };
+function icons3d(root) {
+  root.querySelectorAll(".ic > i.fas").forEach(i => { const k = [...i.classList].find(c => ICON3D[c]); if (!k) return;
+    const box = i.parentElement; box.classList.add("i3"); box.innerHTML = `<img src="app/icons3d/${ICON3D[k]}.png" alt="">`; });
 }
 const TOPIC_STYLE = [["fa-brain", "#1F5FD1", "#E3EDFF"], ["fa-yin-yang", "#7C5CE0", "#ECE6FD"], ["fa-book-open", "#16A36A", "#DDF6EA"], ["fa-headphones", "#E0861F", "#FFEFD9"], ["fa-spell-check", "#E1484C", "#FDE4E4"], ["fa-comments", "#0E9BB5", "#DDF4F8"]];
 
@@ -258,7 +283,7 @@ function streak(days) {
 }
 function wordKey(w) { return w.t.toLowerCase(); }
 function dueWords(grade) {
-  const all = topics(grade).flatMap(t => t.words.map(w => ({ ...w, topic: t.name })));
+  const all = topics(grade).filter(t => !t.locked).flatMap(t => t.words.map(w => ({ ...w, topic: t.name })));
   const t = today();
   const due = all.filter(w => { const b = S.prog.boxes[wordKey(w)]; return b && b.d <= t && b.b < 5; });
   const fresh = all.filter(w => !S.prog.boxes[wordKey(w)]);
@@ -311,9 +336,9 @@ function renderGradePick() {
 
 /* ---------- shell ---------- */
 const STUDENT_NAV = [["home", "fa-house", "Home"], ["assign", "fa-clipboard-check", "Assignments"], ["study", "fa-book-open-reader", "Study zone"], ["listening", "fa-headphones", "Listening"], ["progress", "fa-chart-line", "My progress"], ["certs", "fa-award", "Certificates"]];
-const TEACHER_NAV = [["t-overview", "fa-gauge-high", "Overview"], ["t-students", "fa-users", "Students"], ["t-activities", "fa-clipboard-list", "Activities"], ["t-audio", "fa-microphone-lines", "Audio studio"], ["t-results", "fa-chart-column", "Results"], ["t-reports", "fa-file-pdf", "Reports"]];
+const TEACHER_NAV = [["t-overview", "fa-gauge-high", "Overview"], ["t-students", "fa-users", "Students"], ["t-activities", "fa-clipboard-list", "Activities"], ["t-audio", "fa-microphone-lines", "Audio studio"], ["t-results", "fa-chart-column", "Results"], ["t-diag", "fa-stethoscope", "Diagnostic"], ["t-reports", "fa-file-pdf", "Reports"]];
 
-function go(v) { S.view = v; S.practice = null; if (v.startsWith("t-")) { S.allQuiz = null; S.students = null; } render(); window.scrollTo(0, 0); }
+function go(v) { S.view = v; S.practice = null; if (v.startsWith("t-")) { S.allQuiz = null; S.students = null; S.allDiag = null; } render(); window.scrollTo(0, 0); }
 window.go = go;
 
 function render() {
@@ -325,7 +350,7 @@ function render() {
   const dueCount = student ? dueWords(S.grade).due.length : 0;
   $("root").innerHTML = `<div class="app ${page.aside ? "" : "noaside"}">
    <nav class="side"><div class="brand"><img src="app/logo-blue.png" alt=""><div><b>Pazport to English</b><small>${student ? "English Program" : "Teacher panel"}</small></div></div>
-    ${nav.map(n => `<button class="nav ${S.view === n[0] || (S.view === "practice" && n[0] === (S.practice && S.practice.week ? "assign" : "study")) || (["week", "rules", "quiz"].includes(S.view) && n[0] === "assign") ? "on" : ""}" onclick="go('${n[0]}')"><i class="fas ${n[1]}"></i>${n[2]}${n[0] === "study" && dueCount ? `<span class="pill">${dueCount}</span>` : ""}</button>`).join("")}
+    ${nav.map(n => `<button class="nav ${S.view === n[0] || (S.view === "practice" && n[0] === (S.practice && S.practice.week ? "assign" : "study")) || (["week", "rules", "quiz", "diag"].includes(S.view) && n[0] === "assign") || (S.view === "challenge" && n[0] === "study") ? "on" : ""}" onclick="go('${n[0]}')"><i class="fas ${n[1]}"></i>${n[2]}${n[0] === "study" && dueCount ? `<span class="pill">${dueCount}</span>` : ""}</button>`).join("")}
     <div class="sep"></div>
     <button class="switch ${S.teacher ? "" : "hidden"}" onclick="switchMode()"><i class="fas ${student ? "fa-chalkboard-user" : "fa-user-graduate"}"></i>${student ? "Back to teacher view" : "View as student"}</button>
     <div class="me"><div class="av">${photo}</div><div><b>${esc(name)}</b><span>${S.teacher ? (student ? "Teacher · student view" : "Teacher") : (S.prog.section || S.grade + "th grade")}</span></div><button class="out" title="Sign out" onclick="logout()"><i class="fas fa-right-from-bracket"></i></button></div>
@@ -337,9 +362,11 @@ function render() {
   </div>
   <div class="mnav">${nav.slice(0, 5).map(n => `<button class="${S.view === n[0] ? "on" : ""}" onclick="go('${n[0]}')"><i class="fas ${n[1]}"></i>${({"Study zone":"Study","My progress":"Progress","Assignments":"Tasks","Audio studio":"Audio","Activities":"Tasks"})[n[2]] || n[2]}</button>`).join("")}
    ${S.teacher ? `<button onclick="switchMode()"><i class="fas ${student ? "fa-chalkboard-user" : "fa-user-graduate"}"></i>${student ? "Teacher" : "Student"}</button>` : `<button onclick="logout()"><i class="fas fa-right-from-bracket"></i>Exit</button>`}</div>`;
+  icons3d($("root"));
   if (page.after) page.after();
 }
-window.switchMode = () => { S.allQuiz = null; S.students = null; S.myQuiz = null; S.mode = S.mode === "student" ? "teacher" : "student"; S.view = S.mode === "student" ? "home" : "t-overview"; S.practice = null; if (S.mode === "student" && S.prog.grade) S.grade = S.prog.grade; render(); window.scrollTo(0, 0); };
+window.refreshTeacher = () => { S.allQuiz = null; S.students = null; S.allDiag = null; render(); };
+window.switchMode = () => { S.allQuiz = null; S.students = null; S.myQuiz = null; S.myDiag = undefined; S.allDiag = null; S.mode = S.mode === "student" ? "teacher" : "student"; S.view = S.mode === "student" ? "home" : "t-overview"; S.practice = null; if (S.mode === "student" && S.prog.grade) S.grade = S.prog.grade; render(); window.scrollTo(0, 0); };
 window.setGrade = (g) => { S.grade = g; S.myQuiz = null; render(); };
 window.logout = () => signOut(auth);
 window.addEventListener("message", e => {
@@ -370,7 +397,8 @@ function topicTiles(list) {
   return list.map((t, i) => { const [ic, c, cl] = TOPIC_STYLE[i % TOPIC_STYLE.length];
     const m = t.words.filter(w => (S.prog.boxes[wordKey(w)]?.b || 0) >= 3).length;
     const p = t.words.length ? Math.round(100 * m / t.words.length) : 0;
-    return `<button class="tile" onclick="openTopic(${i})"><div class="ic" style="background:${cl};color:${c}"><i class="fas ${ic}"></i></div><div><b>${esc(t.name)}</b><br><small>${t.words.length} words · ${t.quiz.length} questions</small></div><div class="bar"><i style="width:${p}%;background:${c}"></i></div></button>`; }).join("");
+    if (t.locked) return `<div class="tile" style="opacity:.75;background:#F7F9FC"><div class="ic i3" style="position:relative"><img src="app/icons3d/${(WEEK_ICON[S.grade] || {})[t.wk] || "books"}.png" alt="" style="filter:grayscale(.85);opacity:.55"><img src="app/icons3d/locked.png" alt="" style="position:absolute;width:30px;height:30px;right:-6px;bottom:-4px"></div><div><b>${esc(t.name)}</b><br><small>Opens ${fmtDay(t.opens)}</small></div><div class="bar"></div></div>`;
+    return `<button class="tile" onclick="openTopic(${i})"><div class="ic i3"><img src="app/icons3d/${(WEEK_ICON[S.grade] || {})[t.wk] || "books"}.png" alt=""></div><div><b>${esc(t.name)}</b><br><small>${t.words.length} words · ${t.quiz.length} questions</small></div><div class="bar"><i style="width:${p}%;background:${c}"></i></div></button>`; }).join("");
 }
 const PAGES = {
   home() {
@@ -383,15 +411,18 @@ const PAGES = {
        <p>${st ? `Keep your ${st}-day streak alive.` : "Start a streak today."} ${STREAK_FOR_POINT} days in a row earns you an extra point.</p>
        <button class="cta" onclick="startReview()"><i class="fas fa-play"></i> Start today's review</button></div><i class="fas fa-fire-flame-curved big"></i></div>
      <div class="sec-t"><h3>This week's homework</h3><span>practice, then a graded quiz</span><button class="link" onclick="go('assign')">See all</button></div>
-     <div class="grid2">${weekCards(S.grade, true)}</div>
+     <div class="grid2">${diagCard(S.grade)}${weekCards(S.grade, true)}</div>
      <div class="sec-t"><h3>Study zone</h3><span>practice as much as you want · no grade</span><button class="link" onclick="go('study')">Open</button></div>
      <div class="grid4">${topicTiles(topics(S.grade).slice(0, 4))}</div>`, aside: sideStats() };
   },
   assign() {
     return { main: `<div class="top"><div><h1>Assignments</h1><div class="sub">One module per week: practice first, then a graded quiz. Opens Monday, closes Sunday 11:59 pm.</div></div></div>
-     <div class="grid2">${weekCards(S.grade, false)}</div>`, aside: sideStats() };
+     <div class="grid2">${diagCard(S.grade)}${weekCards(S.grade, false)}</div>`, aside: sideStats() };
   },
   week() { return weekPage(); },
+  challenge() { return challengePage(); },
+  diag() { return diagPage(); },
+  "t-diag"() { return teacherDiag(); },
   rules() { return rulesPage(); },
   quiz() { const p = quizPage(); p.after = quizTick; return p; },
   study() {
@@ -401,7 +432,9 @@ const PAGES = {
       <button class="card task" style="text-align:left" onclick="startReview()"><div class="ic" style="background:#E3EDFF;color:var(--blue)"><i class="fas fa-rotate"></i></div><div><b>Today's review</b><small>${due.length} due · ${fresh.length} new words</small></div><span class="tag" style="background:#E3EDFF;color:var(--blue)">Start</span></button>
       <button class="card task" style="text-align:left" onclick="startMixedQuiz()"><div class="ic" style="background:var(--violet-l);color:var(--violet)"><i class="fas fa-shuffle"></i></div><div><b>Mixed quiz</b><small>10 questions from all topics</small></div><span class="tag" style="background:var(--violet-l);color:var(--violet)">Start</span></button></div>
      <div class="sec-t"><h3>Topics</h3><span>${S.grade}th grade · from this year's units</span></div>
-     <div class="grid4">${topicTiles(list)}</div>`, aside: sideStats() };
+     <div class="grid4">${topicTiles(list)}</div>
+     <div class="sec-t"><h3>Challenges</h3><span>extra practice with the words you have unlocked · beat your record</span></div>
+     <div class="grid2">${challengeCards()}</div>`, aside: sideStats() };
   },
   topic() {
     const t = topics(S.grade)[S.topic]; if (!t) return PAGES.study();
@@ -445,7 +478,7 @@ const PAGES = {
 };
 
 /* ---------- practice engine ---------- */
-window.openTopic = (i) => { S.topic = i; S.view = "topic"; render(); window.scrollTo(0, 0); };
+window.openTopic = (i) => { if (topics(S.grade)[i]?.locked) return; S.topic = i; S.view = "topic"; render(); window.scrollTo(0, 0); };
 window.startReview = () => {
   const { due, fresh } = dueWords(S.grade);
   const items = shuffle(due).slice(0, 15).concat(fresh.slice(0, Math.max(0, 10 - due.length)));
@@ -745,6 +778,153 @@ function teacherWeekly() {
 }
 window.S_t = (k, v) => { S[k] = v; if (k === "tGrade") { S.tWeek = null; S.tSection = "all"; } render(); };
 
+/* ---------- challenges (study zone, no grade) ---------- */
+const bestKey = (k) => "pz-best-" + (S.user ? S.user.uid : "") + "-" + S.grade + "-" + k;
+const getBest = (k) => +(localStorage.getItem(bestKey(k)) || 0);
+function pool() { const t = topics(S.grade).filter(x => !x.locked); return { words: t.flatMap(x => x.words), quiz: t.flatMap(x => x.quiz) }; }
+const CHALLENGES = [
+  ["spell", "fa-keyboard", "#7C5CE0", "#ECE6FD", "Spelling challenge", "Listen and write the word"],
+  ["listen", "fa-ear-listen", "#0E9BB5", "#DDF4F8", "Listen and choose", "Hear the word, pick the meaning"],
+  ["speed", "fa-stopwatch", "#E0861F", "#FFEFD9", "Speed round", "60 seconds, as many as you can"],
+  ["order", "fa-puzzle-piece", "#16A36A", "#DDF6EA", "Sentence builder", "Put the words in order"]
+];
+function challengeCards() {
+  const ok = pool().words.length >= 4;
+  return CHALLENGES.map(c => `<button class="card task" style="text-align:left;${ok ? "" : "opacity:.6"}" onclick="${ok ? `startChallenge('${c[0]}')` : "toast('Challenges open with week 1.')"}"><div class="ic" style="background:${c[3]};color:${c[2]}"><i class="fas ${ok ? c[1] : "fa-lock"}"></i></div><div><b>${c[4]}</b><small>${c[5]}${getBest(c[0]) ? " · best " + getBest(c[0]) : ""}</small></div></button>`).join("");
+}
+window.startChallenge = (kind) => {
+  const { words, quiz } = pool(); let items;
+  if (kind === "spell") items = shuffle(words.filter(w => w.t.length <= 18)).slice(0, 10).map(w => ({ type: "spell", w }));
+  if (kind === "listen") items = shuffle(words).slice(0, 10).map(w => ({ type: "listen", w, opts: shuffle([w].concat(shuffle(words.filter(x => x.s !== w.s)).slice(0, 3))) }));
+  if (kind === "order") items = shuffle(words.filter(w => w.e && w.e.split(" ").length >= 4 && w.e.split(" ").length <= 10)).slice(0, 8).map(w => ({ type: "order", w, parts: w.e.split(" "), picked: [] }));
+  if (kind === "speed") items = shuffle(quiz).slice(0, 60).map(q => ({ type: "speed", q }));
+  if (!items || !items.length) return toast("Not enough words yet.");
+  S.ch = { kind, items, i: 0, score: 0, end: kind === "speed" ? Date.now() + 60000 : 0 }; S.view = "challenge"; render();
+};
+function challengePage() {
+  const C = S.ch; if (!C) return PAGES.study();
+  const meta = CHALLENGES.find(c => c[0] === C.kind);
+  const head = `<div class="top"><div><button class="speak" onclick="go('study')"><i class="fas fa-arrow-left"></i> Study zone</button><h1 style="margin-top:10px">${meta[4]}</h1><div class="sub">${C.kind === "speed" ? `<span id="chtimer">60</span> seconds left · ` : `${Math.min(C.i + 1, C.items.length)} of ${C.items.length} · `}score ${C.score} · no grade</div></div></div>`;
+  const doneNow = C.i >= C.items.length || (C.kind === "speed" && Date.now() >= C.end);
+  if (doneNow) {
+    const prev = getBest(C.kind), rec = C.score > prev; if (rec) localStorage.setItem(bestKey(C.kind), C.score);
+    markToday(); saveProgress();
+    return { main: head + `<div class="qwrap"><div class="qcard" style="text-align:center"><i class="fas ${rec ? "fa-trophy" : "fa-flag-checkered"}" style="font-size:3rem;color:var(--gold)"></i><h2 style="margin:14px 0 6px">${rec ? "New record!" : "Done!"}</h2>
+      <p style="color:var(--muted);font-size:1.05rem">Score: ${C.score}${C.kind === "speed" ? "" : " of " + C.items.length}. ${rec ? "Your best so far." : "Your best: " + prev + "."}</p>
+      <div class="btnrow" style="justify-content:center"><button class="btn ghost" onclick="go('study')">Back</button><button class="btn" onclick="startChallenge('${C.kind}')">Play again</button></div></div></div>`, aside: sideStats() };
+  }
+  const it = C.items[C.i];
+  let body = "";
+  if (it.type === "spell") body = `<div class="lbl">Listen and write</div><h2>${esc(it.w.s)} <small style="color:var(--muted);font-size:1rem;display:block;margin-top:6px">${esc(it.w.m)}</small></h2>
+    <button class="speak" data-t="${esc(it.w.t)}" onclick="speak(this.dataset.t)"><i class="fas fa-volume-high"></i> Listen</button>
+    <input id="spin" class="select" style="width:100%;margin-top:14px;font-size:1.2rem" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type the word" onkeydown="if(event.key==='Enter')chCheck()">
+    <div id="fb"></div><div class="btnrow"><span></span><button class="btn" id="chbtn" onclick="chCheck()">Check</button></div>`;
+  if (it.type === "listen") body = `<div class="lbl">What does it mean?</div><h2><button class="btn" data-t="${esc(it.w.t)}" onclick="speak(this.dataset.t)"><i class="fas fa-volume-high"></i> Play</button></h2>
+    ${it.opts.map((o, k) => `<button class="opt" id="o${k}" onclick="chPick(${k})"><span class="k">${"ABCD"[k]}</span>${esc(o.s)}</button>`).join("")}<div id="fb"></div><div class="btnrow"><span></span><button class="btn hidden" id="chbtn" onclick="chNext()">Continue</button></div>`;
+  if (it.type === "speed") { const q = it.q; it.ord = it.ord || shuffle(q.o.map((_, k) => k));
+    body = `<div class="lbl">Fast!</div><h2>${esc(q.q)}</h2>${it.ord.map((oi, k) => `<button class="opt" onclick="chSpeed(${oi})"><span class="k">${"ABCD"[k]}</span>${esc(q.o[oi])}</button>`).join("")}`; }
+  if (it.type === "order") { it.left = it.left || shuffle(it.parts.map((p, k) => k));
+    body = `<div class="lbl">Put the words in order</div><h2 style="min-height:2.2em">${it.picked.map(k => esc(it.parts[k])).join(" ") || "<span style='color:var(--muted)'>Tap the words…</span>"}</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">${it.left.filter(k => !it.picked.includes(k)).map(k => `<button class="btn ghost" style="padding:10px 14px" onclick="chWord(${k})">${esc(it.parts[k])}</button>`).join("")}</div>
+    <div id="fb"></div><div class="btnrow"><button class="btn ghost" onclick="chUndo()">Undo</button><button class="btn" id="chbtn" onclick="chOrder()">Check</button></div>`; }
+  return { main: head + `<div class="qwrap"><div class="qcard">${body}</div></div>`, aside: sideStats(),
+    after: () => { if (it.type === "spell") { $("spin").focus(); speak(it.w.t); } if (it.type === "listen") speak(it.w.t); if (C.kind === "speed") chTimer(); } };
+}
+function chTimer() { clearInterval(chTimer.t); chTimer.t = setInterval(() => { const C = S.ch; if (!C || S.view !== "challenge") return clearInterval(chTimer.t); const left = Math.ceil((C.end - Date.now()) / 1000); if (left <= 0) { clearInterval(chTimer.t); render(); } else if ($("chtimer")) $("chtimer").textContent = left; }, 250); }
+const norm = (s) => String(s).toLowerCase().replace(/[^a-z' ]/g, "").replace(/\s+/g, " ").trim();
+function chFeedback(ok, extra) { $("fb").innerHTML = `<div class="feedback" style="background:${ok ? "var(--green-l)" : "var(--red-l)"};color:${ok ? "#0d6b45" : "#8d2c2f"}">${ok ? "Correct!" : "Not this time."} ${extra || ""}</div>`; countAnswer(ok); if (ok) S.ch.score++; }
+window.chCheck = () => { const C = S.ch, it = C.items[C.i]; if (it.done) return chNext(); it.done = true; const ok = norm($("spin").value) === norm(it.w.t); chFeedback(ok, ok ? "" : "It's <b>" + esc(it.w.t) + "</b>."); $("chbtn").textContent = "Continue"; };
+window.chPick = (k) => { const C = S.ch, it = C.items[C.i]; if (it.done) return; it.done = true; const ok = it.opts[k] === it.w; it.opts.forEach((o, j) => { const el = $("o" + j); if (o === it.w) el.classList.add("good"); else if (j === k) el.classList.add("bad"); el.disabled = true; }); chFeedback(ok, "<b>" + esc(it.w.t) + "</b> = " + esc(it.w.s)); $("chbtn").classList.remove("hidden"); };
+window.chSpeed = (oi) => { const C = S.ch, it = C.items[C.i], ok = oi === it.q.a; countAnswer(ok); if (ok) C.score++; else toast("✗ " + it.q.o[it.q.a]); C.i++; render(); };
+window.chWord = (k) => { const it = S.ch.items[S.ch.i]; if (it.done) return; it.picked.push(k); render(); };
+window.chUndo = () => { const it = S.ch.items[S.ch.i]; if (it.done) return; it.picked.pop(); render(); };
+window.chOrder = () => { const C = S.ch, it = C.items[C.i]; if (it.done) return chNext(); if (it.picked.length < it.parts.length) return toast("Use all the words."); it.done = true; const ok = norm(it.picked.map(k => it.parts[k]).join(" ")) === norm(it.w.e); chFeedback(ok, ok ? "" : "\"" + esc(it.w.e) + "\""); $("chbtn").textContent = "Continue"; };
+window.chNext = () => { S.ch.i++; render(); };
+
+/* ---------- diagnostic (start of year, no grade) ---------- */
+const diagKey = (g) => g + "-diag";
+const diagOpen = (g) => OVER.v[diagKey(g)] === "open";
+const AREA = { vocab: "Vocabulary", grammar: "Grammar", reading: "Reading" };
+async function loadMyDiag(force) {
+  if (S.myDiag !== undefined && !force) return;
+  S.myDiag = null;
+  try { const d = await getDoc(doc(db, "diag", S.user.uid)); S.myDiag = d.exists() ? d.data() : null; } catch (e) { S.myDiag = null; }
+  if (S.mode === "student" && ["home", "assign"].includes(S.view)) render();
+}
+function diagCard(g) {
+  const D = (window.DIAG || {})[g]; if (!D) return "";
+  if (S.myDiag === undefined) { loadMyDiag(); return ""; }
+  const d = S.myDiag;
+  if (d && d.status === "submitted") return `<div class="card task"><div class="ic" style="background:var(--green-l);color:var(--green)"><i class="fas fa-stethoscope"></i></div><div><b>Diagnostic test</b><small>Done · thank you!</small></div><span class="tag" style="background:var(--green-l);color:var(--green)">Sent</span></div>`;
+  if (!diagOpen(g) && !(d && d.grade === g && d.status === "started")) return "";
+  return `<button class="card task" style="text-align:left" onclick="startDiag()"><div class="ic" style="background:var(--violet-l);color:var(--violet)"><i class="fas fa-stethoscope"></i></div><div><b>Diagnostic test</b><small>${D.items.length} questions · no grade · one attempt</small></div><span class="tag" style="background:var(--violet-l);color:var(--violet)">${d ? "Continue" : "Start"}</span></button>`;
+}
+window.startDiag = async () => {
+  const g = S.grade, D = DIAG[g], ref = doc(db, "diag", S.user.uid);
+  try {
+    let snap = await getDoc(ref);
+    if (!snap.exists()) {
+      if (!diagOpen(g)) return toast("The diagnostic is closed.");
+      await setDoc(ref, { uid: S.user.uid, name: S.user.displayName || "", email: S.user.email, grade: g, section: S.prog.section || "", ans: {}, status: "started", started: serverTimestamp() });
+      snap = await getDoc(ref);
+    }
+    const d = snap.data(); S.myDiag = d; if (d.status === "submitted") return go("home");
+    S.dg = { ref, d, D: DIAG[d.grade], i: Math.max(0, DIAG[d.grade].items.findIndex((_, k) => d.ans["q" + k] === undefined)), intro: !Object.keys(d.ans).length };
+    S.view = "diag"; render(); window.scrollTo(0, 0);
+  } catch (e) { toast("Could not open the diagnostic (" + e.code + ")"); }
+};
+function diagPage() {
+  const G = S.dg; if (!G) return PAGES.home();
+  if (G.intro) return { main: `<div class="qwrap"><div class="qcard"><div class="lbl">Antes de empezar</div><h2>${esc(G.D.title)}</h2><p style="line-height:1.6;font-size:1.05rem">${esc(G.D.intro)}</p>
+    <p style="margin-top:10px;color:var(--muted)">${G.D.items.length} preguntas: vocabulario, gramática y una lectura corta. Tus respuestas se guardan una por una.</p>
+    <div class="btnrow"><button class="btn ghost" onclick="go('home')">Volver</button><button class="btn" id="dgstart" onclick="diagBegin()">Empezar</button></div></div></div>` };
+  const it = G.D.items[G.i];
+  if (!G.ord || G.ord.i !== G.i) G.ord = { i: G.i, o: shuffle(it.o.map((_, k) => k)) };
+  const read = it.area === "reading" ? `<div class="card" style="margin-bottom:14px;background:#F3F8FF;line-height:1.6"><b>${esc(G.D.reading.title)}</b><p style="margin-top:6px">${esc(G.D.reading.text)}</p></div>` : "";
+  return { main: `<div class="qwrap"><div class="top" style="margin-bottom:14px"><div><h1>Diagnostic test</h1><div class="sub">Question ${G.i + 1} of ${G.D.items.length} · ${AREA[it.area]} · no grade</div></div></div>
+   <div class="steps">${G.D.items.map((_, k) => `<div class="${G.d.ans["q" + k] !== undefined ? "d" : k === G.i ? "c" : ""}"></div>`).join("")}</div>${read}
+   <div class="qcard"><div class="lbl">Choose the right answer</div><h2>${esc(it.q)}</h2>${G.ord.o.map((oi, k) => `<button class="opt" onclick="diagPick(${oi})"><span class="k">${"ABCD"[k]}</span>${esc(it.o[oi])}</button>`).join("")}</div></div>` };
+}
+window.diagBegin = () => { S.dg.intro = false; render(); window.scrollTo(0, 0); };
+window.diagPick = async (oi) => {
+  const G = S.dg; if (G.busy) return; G.busy = true;
+  try { await updateDoc(G.ref, { ["ans.q" + G.i]: oi }); G.d.ans["q" + G.i] = oi; }
+  catch (e) { G.busy = false; return toast("Not saved, check your internet (" + e.code + ")"); }
+  G.busy = false; G.i++;
+  if (G.i < G.D.items.length) return render();
+  const res = {}; G.D.items.forEach((it, k) => { const r = res[it.area] = res[it.area] || [0, 0]; r[1]++; if (G.d.ans["q" + k] === it.a) r[0]++; });
+  try { await updateDoc(G.ref, { status: "submitted", submitted: serverTimestamp(), res }); } catch (e) { toast("Not sent (" + e.code + "). Try again."); G.i--; return render(); }
+  S.myDiag = { ...G.d, status: "submitted", res }; S.dg = null; toast("Diagnostic sent. Thank you!"); go("home");
+};
+
+/* teacher: diagnostic report */
+async function loadAllDiag() {
+  try { S.allDiag = (await getDocs(collection(db, "diag"))).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) { S.allDiag = []; toast("Could not read diagnostics (" + e.code + ")"); }
+  if (S.mode === "teacher" && S.view === "t-diag") render();
+}
+function teacherDiag() {
+  if (!S.allDiag) loadAllDiag();
+  const g = S.tGrade || "10", D = DIAG[g], sec = S.tSection || "all";
+  const list = (S.allDiag || []).filter(d => d.grade === g && d.status === "submitted" && (sec === "all" || d.section === sec));
+  const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+  const color = (p) => p >= 75 ? "var(--green)" : p >= 50 ? "var(--orange)" : "var(--red)";
+  const areas = Object.keys(AREA).map(a => { let ok = 0, n = 0; list.forEach(d => D.items.forEach((it, k) => { if (it.area === a) { n++; if (d.ans["q" + k] === it.a) ok++; } })); return [AREA[a], pct(ok, n)]; });
+  const tops = [...new Set(D.items.map(it => it.topic))].map(t => { let ok = 0, n = 0; list.forEach(d => D.items.forEach((it, k) => { if (it.topic === t) { n++; if (d.ans["q" + k] === it.a) ok++; } })); return [t, pct(ok, n)]; }).sort((a, b) => a[1] - b[1]);
+  const qs = D.items.map((it, k) => [k, it, pct(list.filter(d => d.ans["q" + k] !== it.a).length, list.length)]).sort((a, b) => b[2] - a[2]).slice(0, 5);
+  const bar = (l, p) => `<div class="hb"><div style="width:230px;font-weight:700">${esc(l)}</div><div class="t"><i style="width:${p}%;background:${color(p)}"></i></div><span class="p">${list.length ? p + "%" : "—"}</span></div>`;
+  return { main: `<div class="top"><div><h1>Diagnostic</h1><div class="sub">Start-of-year test · no grade · ${list.length} answered</div></div><div class="right">
+    <select class="select" onchange="S_t('tGrade',this.value)">${["10", "11"].map(x => `<option value="${x}" ${x === g ? "selected" : ""}>${x}th grade</option>`).join("")}</select>
+    <select class="select" onchange="S_t('tSection',this.value)"><option value="all">All sections</option>${SECTIONS[g].map(x => `<option ${sec === x ? "selected" : ""}>${x}</option>`).join("")}</select>
+    <button class="btn ghost" onclick="refreshTeacher()"><i class="fas fa-rotate"></i></button></div></div>
+   <div class="card" style="background:${diagOpen(g) ? "var(--green-l)" : "#F3F8FF"}"><b>${diagOpen(g) ? "Open for students" : "Closed"}</b> · open or close it in Activities.</div>
+   <div class="grid2"><div class="card"><div class="sec-t"><h3>By area</h3><span>% correct</span></div>${areas.map(x => bar(x[0], x[1])).join("")}</div>
+    <div class="card"><div class="sec-t"><h3>By topic</h3><span>weakest first</span></div>${tops.map(x => bar(x[0], x[1])).join("")}</div></div>
+   <div class="card"><div class="sec-t"><h3>Most missed questions</h3><span>% wrong</span></div>${qs.map(x => `<div class="hb"><span>Q${x[0] + 1}</span><div style="flex:1;font-size:.85rem">${esc(x[1].q)} <small style="color:var(--muted)">(${esc(x[1].o[x[1].a])})</small></div><span class="p" style="width:54px">${list.length ? x[2] + "%" : "—"}</span></div>`).join("")}</div>
+   <div class="card tscroll"><div class="sec-t" style="margin-bottom:8px"><h3>Students</h3></div><table><tr><th>Student</th>${Object.values(AREA).map(a => `<th>${a}</th>`).join("")}<th>Total</th></tr>
+    ${list.sort((a, b) => String(a.name).localeCompare(String(b.name))).map(d => { const r = d.res || {}; let tot = 0, n = 0; Object.keys(AREA).forEach(a => { tot += (r[a] || [0])[0]; n += (r[a] || [0, 0])[1]; });
+      return `<tr><td><b>${esc(d.name)}</b><br><small style="color:var(--muted)">${esc(d.section)}</small></td>${Object.keys(AREA).map(a => { const x = r[a] || [0, 0], p = pct(x[0], x[1]); return `<td style="color:${color(p)};font-weight:800">${x[0]}/${x[1]}</td>`; }).join("")}<td><b>${tot}/${n}</b></td></tr>`; }).join("") || `<tr><td colspan="5" class="empty">Nobody has finished the diagnostic yet.</td></tr>`}</table></div>` };
+}
+
 /* ---------- teacher pages ---------- */
 async function loadStudents() {
   try { S.students = (await getDocs(collection(db, "progress"))).docs.map(d => ({ id: d.id, ...d.data() })); }
@@ -783,17 +963,20 @@ function teacherActivities() {
     return `<tr><td><b>Week ${w.wk} · ${esc(w.title)}</b><br><small style="color:var(--muted)">${SECTIONS[g].join(" · ")}</small></td><td>${fmtDay(w.opens)} → ${fmtDay(w.closes)}, 11:59 pm</td><td>${S.allQuiz ? n : "…"}</td>
      <td><span class="tag" style="margin:0;background:${st === "open" ? "var(--green-l)" : "#EEF2F8"};color:${st === "open" ? "var(--green)" : "var(--muted)"}">${({ open: "Open", soon: "Scheduled", closed: "Closed" })[st]}</span></td>
      <td><select class="select" style="padding:6px 8px" onchange="setOverride('${key}',this.value)">${[["auto", "By dates"], ["open", "Open now"], ["closed", "Closed"]].map(x => `<option value="${x[0]}" ${o === x[0] ? "selected" : ""}>${x[1]}</option>`).join("")}</select></td></tr>`; })).join("");
+  const drows = ["10", "11"].map(g => { const key = diagKey(g), o = OVER.v[key] === "open" ? "open" : "closed";
+    return `<tr><td><b>Diagnostic test · ${g}th grade</b><br><small style="color:var(--muted)">${SECTIONS[g].join(" · ")} · no grade</small></td><td>—</td><td>—</td><td><span class="tag" style="margin:0;background:${o === "open" ? "var(--green-l)" : "#EEF2F8"};color:${o === "open" ? "var(--green)" : "var(--muted)"}">${o === "open" ? "Open" : "Closed"}</span></td>
+     <td><select class="select" style="padding:6px 8px" onchange="setOverride('${key}',this.value)">${[["auto", "Closed"], ["open", "Open now"]].map(x => `<option value="${x[0]}" ${(o === "open") === (x[0] === "open") ? "selected" : ""}>${x[1]}</option>`).join("")}</select></td></tr>`; }).join("");
   return { main: `<div class="top"><div><h1>Activities</h1><div class="sub">By dates, each week opens Monday and closes Sunday 11:59 pm. You can open or close any week by hand.</div></div></div>
-   <div class="card tscroll"><table><tr><th>Module</th><th>Window</th><th>Submitted</th><th>Status</th><th>Control</th></tr>${rows}</table></div>
+   <div class="card tscroll"><table><tr><th>Module</th><th>Window</th><th>Submitted</th><th>Status</th><th>Control</th></tr>${drows}${rows}</table></div>
    <small style="color:var(--muted)">"Open now" opens it for students too. A quiz opened by hand has no closing date until you choose "Closed" or "By dates".</small>` };
 }
 window.setOverride = async (key, v) => {
   const next = { ...OVER.v }; if (v === "auto") delete next[key]; else next[key] = v;
-  try { await setDoc(doc(db, "settings", "weeks"), { state: next }); OVER.v = next; toast("Week " + key.split("-")[1] + " (" + key.split("-")[0] + "th): " + ({ auto: "by dates", open: "open now", closed: "closed" })[v]); render(); }
+  try { await setDoc(doc(db, "settings", "weeks"), { state: next }); OVER.v = next; toast((key.endsWith("diag") ? "Diagnostic" : "Week " + key.split("-")[1]) + " (" + key.split("-")[0] + "th): " + (key.endsWith("diag") ? (v === "open" ? "open now" : "closed") : ({ auto: "by dates", open: "open now", closed: "closed" })[v])); render(); }
   catch (e) { toast("Not saved (" + e.code + "). Publish the new Firestore rules."); render(); }
 };
 function teacherResults() {
-  return { main: `<div class="top"><div><h1>Results</h1><div class="sub">Grades of the weekly quizzes, exits and reopening</div></div><div class="right"><button class="btn ghost" onclick="S.allQuiz=null;S.students=null;render()"><i class="fas fa-rotate"></i> Refresh</button></div></div>${teacherWeekly()}` };
+  return { main: `<div class="top"><div><h1>Results</h1><div class="sub">Grades of the weekly quizzes, exits and reopening</div></div><div class="right"><button class="btn ghost" onclick="refreshTeacher()"><i class="fas fa-rotate"></i> Refresh</button></div></div>${teacherWeekly()}` };
 }
 </script>
 </body>
