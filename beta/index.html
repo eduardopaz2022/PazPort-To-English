@@ -268,7 +268,7 @@ function renderLogin(msg) {
   <h1>Your English,<br>one stamp at a time.</h1><p>Assignments, practice and progress for Colegio Citalá students, in one place.</p>
   <div class="feat"><div><i class="fas fa-clipboard-check"></i>Assignments with due dates</div><div><i class="fas fa-brain"></i>Daily vocabulary review</div><div><i class="fas fa-fire"></i>Streaks and extra points</div><div><i class="fas fa-chart-line"></i>Your progress, saved</div></div></div>
   <div class="lform"><div class="lbox"><img src="logo-blue.png" style="width:64px" alt=""><h2 style="font-family:Fraunces,serif;font-size:1.6rem;margin-top:12px">Welcome</h2><p style="color:var(--muted);margin-top:6px">Sign in with your school account</p>
-  <button class="gbtn" id="btn-in">${G} Sign in with Google</button><p style="font-size:.8rem;color:var(--muted);margin-top:16px"><i class="fas fa-lock"></i> Only <b>@${SCHOOL_DOMAIN}</b> accounts</p>
+  <button class="gbtn" id="btn-in">${G} Sign in with Google</button>
   ${msg ? `<div class="note err">${esc(msg)}</div>` : ""}</div></div></div>`;
   $("btn-in").onclick = async () => {
     try { await signInWithPopup(auth, provider); }
