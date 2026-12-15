@@ -176,7 +176,7 @@ td{padding:12px;border-bottom:1px solid var(--line)}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, getDocs, updateDoc, collection, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, getDocs, updateDoc, deleteDoc, collection, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // Public web config (not a secret; access is controlled by the Firestore rules)
 const firebaseConfig = {
@@ -213,7 +213,7 @@ const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good 
 /* group the units of a grade into topics ("Not Feeling Good - Block 1" + "Block 2" = one topic) */
 function topics(grade) {
   const out = [];
-  for (const w of ((window.WEEKLY || {})[grade] || [])) if (Date.now() >= Date.parse(w.opens)) out.push({ name: "Week " + w.wk + " · " + w.title, words: w.words.slice(), quiz: w.practice.slice() });
+  for (const w of ((window.WEEKLY || {})[grade] || [])) if (Date.now() >= Date.parse(w.opens) || OVER.v[grade + "-" + w.wk] === "open") out.push({ name: "Week " + w.wk + " · " + w.title, words: w.words.slice(), quiz: w.practice.slice() });
   // 2027: 10th graders review last year's 9th units, 11th graders last year's 10th units
   for (const u of (window.STUDY[({ "10": "9", "11": "10" })[grade]] || [])) {
     const name = u.n.replace(/ - Block \d+$/, "");
@@ -295,7 +295,7 @@ onAuthStateChanged(auth, async (u) => {
     return renderLogin(email + " is not a school account. Use your @" + SCHOOL_DOMAIN + " email. (User ID: " + uid + ")");
   }
   S.user = u; S.teacher = teacher; S.mode = teacher ? "teacher" : "student"; S.view = teacher ? "t-overview" : "home";
-  await loadProgress();
+  await Promise.all([loadProgress(), loadOverrides()]);
   if (!teacher && (!S.prog.grade || !S.prog.section)) return renderGradePick();
   render();
 });
@@ -313,7 +313,7 @@ function renderGradePick() {
 const STUDENT_NAV = [["home", "fa-house", "Home"], ["assign", "fa-clipboard-check", "Assignments"], ["study", "fa-book-open-reader", "Study zone"], ["listening", "fa-headphones", "Listening"], ["progress", "fa-chart-line", "My progress"], ["certs", "fa-award", "Certificates"]];
 const TEACHER_NAV = [["t-overview", "fa-gauge-high", "Overview"], ["t-students", "fa-users", "Students"], ["t-activities", "fa-clipboard-list", "Activities"], ["t-audio", "fa-microphone-lines", "Audio studio"], ["t-results", "fa-chart-column", "Results"], ["t-reports", "fa-file-pdf", "Reports"]];
 
-function go(v) { S.view = v; S.practice = null; render(); window.scrollTo(0, 0); }
+function go(v) { S.view = v; S.practice = null; if (v.startsWith("t-")) { S.allQuiz = null; S.students = null; } render(); window.scrollTo(0, 0); }
 window.go = go;
 
 function render() {
@@ -339,7 +339,7 @@ function render() {
    ${S.teacher ? `<button onclick="switchMode()"><i class="fas ${student ? "fa-chalkboard-user" : "fa-user-graduate"}"></i>${student ? "Teacher" : "Student"}</button>` : `<button onclick="logout()"><i class="fas fa-right-from-bracket"></i>Exit</button>`}</div>`;
   if (page.after) page.after();
 }
-window.switchMode = () => { S.mode = S.mode === "student" ? "teacher" : "student"; S.view = S.mode === "student" ? "home" : "t-overview"; S.practice = null; if (S.mode === "student" && S.prog.grade) S.grade = S.prog.grade; render(); window.scrollTo(0, 0); };
+window.switchMode = () => { S.allQuiz = null; S.students = null; S.myQuiz = null; S.mode = S.mode === "student" ? "teacher" : "student"; S.view = S.mode === "student" ? "home" : "t-overview"; S.practice = null; if (S.mode === "student" && S.prog.grade) S.grade = S.prog.grade; render(); window.scrollTo(0, 0); };
 window.setGrade = (g) => { S.grade = g; S.myQuiz = null; render(); };
 window.logout = () => signOut(auth);
 window.addEventListener("message", e => {
@@ -505,10 +505,13 @@ window.nextQ = () => { S.practice.locked = false; S.practice.i++; render(); };
 /* ---------- weekly homework (2027) ---------- */
 const QUIZ_N = 15, QUIZ_FROM_WEEK = 12, QUIZ_MIN = 15, MAX_EXITS = 2;
 const SECTIONS = { "10": ["10A", "10B"], "11": ["11A", "11B"] };
-const weeksOf = (g) => (window.WEEKLY || {})[g] || [];
+const weeksOf = (g) => ((window.WEEKLY || {})[g] || []).map(w => (w.key = g + "-" + w.wk, w));
 const wkKey = (g, w) => g + "-" + w.wk;
 const findWeek = (key) => { const [g, n] = key.split("-"); return weeksOf(g).find(w => String(w.wk) === n); };
-function wkState(w) { const n = Date.now(); return n < Date.parse(w.opens) ? "soon" : n > Date.parse(w.closes) ? "closed" : "open"; }
+// Teacher overrides (settings/weeks): "open" or "closed" beat the calendar; missing = automatic by dates
+const OVER = { v: {} };
+async function loadOverrides() { try { const d = await getDoc(doc(db, "settings", "weeks")); OVER.v = d.exists() ? (d.data().state || {}) : {}; } catch (e) { OVER.v = {}; } }
+function wkState(w) { const o = OVER.v[w.key || ""]; if (o === "open" || o === "closed") return o; const n = Date.now(); return n < Date.parse(w.opens) ? "soon" : n > Date.parse(w.closes) ? "closed" : "open"; }
 const fmtDay = (iso) => new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/El_Salvador" });
 const fmtTime = (ms) => new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZone: "America/El_Salvador" });
 const tsMs = (t) => t ? (t.toMillis ? t.toMillis() : (t.seconds ? t.seconds * 1000 : Number(t))) : 0;
@@ -616,7 +619,7 @@ window.startQuizAttempt = async (key) => {
     const startMs = d.status === "reopened" ? tsMs(d.reopenedAt) : tsMs(d.started);
     const w = findWeek(key);
     let end = startMs + QUIZ_MIN * 60000;
-    if (d.status !== "reopened") end = Math.min(end, Date.parse(w.closes));
+    if (d.status !== "reopened" && OVER.v[key] !== "open") end = Math.min(end, Date.parse(w.closes));
     S.quiz = { key, ref, d, end, i: Math.max(0, d.items.findIndex(id => d.ans[id.replace(":", "_")] === undefined)), awayAt: 0 };
     if (S.quiz.i < 0) S.quiz.i = 0;
     if (Date.now() >= end || d.items.every(id => d.ans[id.replace(":", "_")] !== undefined)) return submitQuiz(false);
@@ -696,7 +699,7 @@ function weekRows(key) {
     const log = ex.length ? ex.map(e => `${fmtTime(e.at)} · ${e.away}s`).join("<br>") : "—";
     const can = q && q.status !== "reopened";
     return `<tr><td><b>${esc(s.name)}</b><br><small style="color:var(--muted)">${esc(s.section || "")}</small></td><td>${status}</td><td>${ex.length}</td><td style="font-size:.8rem">${log}</td>
-     <td>${can ? `<button class="btn ghost" style="padding:7px 12px;font-size:.82rem" onclick="reopenQuiz('${esc(q.id)}')"><i class="fas fa-unlock"></i> Reopen</button>` : ""}</td></tr>`;
+     <td style="white-space:nowrap">${can ? `<button class="btn ghost" style="padding:7px 12px;font-size:.82rem" onclick="reopenQuiz('${esc(q.id)}')"><i class="fas fa-unlock"></i> Reopen</button>` : ""}${q ? ` <button class="btn ghost" style="padding:7px 12px;font-size:.82rem;color:var(--red)" title="Delete this attempt so the student can start again from zero" onclick="deleteQuiz('${esc(q.id)}')"><i class="fas fa-trash"></i> Delete</button>` : ""}</td></tr>`;
   }).join("") || `<tr><td colspan="5" class="empty">No students in this list yet.</td></tr>`;
 }
 window.reopenQuiz = async (id) => {
@@ -706,6 +709,13 @@ window.reopenQuiz = async (id) => {
     toast(q.name + " can finish the quiz now (" + QUIZ_MIN + " new minutes).");
     S.allQuiz = null; loadAllQuizzes();
   } catch (e) { toast("Could not reopen (" + e.code + ")"); }
+};
+window.deleteQuiz = async (id) => {
+  const q = S.allQuiz.find(x => x.id === id); if (!q) return;
+  if (S.delAsk !== id) { S.delAsk = id; return toast("Press Delete again to erase " + q.name + "'s attempt."); }
+  S.delAsk = null;
+  try { await deleteDoc(doc(db, "quiz", id)); if (q.uid === S.user.uid && S.myQuiz) delete S.myQuiz[q.key]; toast("Attempt deleted. " + q.name + " can start again."); S.allQuiz = null; loadAllQuizzes(); }
+  catch (e) { toast("Could not delete (" + e.code + ")"); }
 };
 window.exportWeek = (key) => {
   const w = findWeek(key), g = key.split("-")[0];
@@ -769,11 +779,19 @@ function teacherStudents() {
 window.S_reload = () => { S.students = null; render(); };
 function teacherActivities() {
   if (!S.allQuiz) loadAllQuizzes();
-  const rows = ["10", "11"].flatMap(g => weeksOf(g).map(w => { const key = wkKey(g, w), n = (S.allQuiz || []).filter(q => q.key === key && q.status === "submitted").length, st = wkState(w);
-    return `<tr><td><b>Week ${w.wk} · ${esc(w.title)}</b></td><td>${SECTIONS[g].join(" · ")}</td><td>${fmtDay(w.opens)} → ${fmtDay(w.closes)}, 11:59 pm</td><td>${S.allQuiz ? n : "…"}</td><td><span class="tag" style="margin:0;background:${st === "open" ? "var(--green-l)" : "#EEF2F8"};color:${st === "open" ? "var(--green)" : "var(--muted)"}">${({ open: "Open", soon: "Scheduled", closed: "Closed" })[st]}</span></td></tr>`; })).join("");
-  return { main: `<div class="top"><div><h1>Activities</h1><div class="sub">Weekly modules open Monday and close Sunday 11:59 pm by themselves</div></div></div>
-   <div class="card tscroll"><table><tr><th>Module</th><th>Sections</th><th>Window</th><th>Submitted</th><th>Status</th></tr>${rows}</table></div>` };
+  const rows = ["10", "11"].flatMap(g => weeksOf(g).map(w => { const key = wkKey(g, w), n = (S.allQuiz || []).filter(q => q.key === key && q.status === "submitted").length, st = wkState(w), o = OVER.v[key] || "auto";
+    return `<tr><td><b>Week ${w.wk} · ${esc(w.title)}</b><br><small style="color:var(--muted)">${SECTIONS[g].join(" · ")}</small></td><td>${fmtDay(w.opens)} → ${fmtDay(w.closes)}, 11:59 pm</td><td>${S.allQuiz ? n : "…"}</td>
+     <td><span class="tag" style="margin:0;background:${st === "open" ? "var(--green-l)" : "#EEF2F8"};color:${st === "open" ? "var(--green)" : "var(--muted)"}">${({ open: "Open", soon: "Scheduled", closed: "Closed" })[st]}</span></td>
+     <td><select class="select" style="padding:6px 8px" onchange="setOverride('${key}',this.value)">${[["auto", "By dates"], ["open", "Open now"], ["closed", "Closed"]].map(x => `<option value="${x[0]}" ${o === x[0] ? "selected" : ""}>${x[1]}</option>`).join("")}</select></td></tr>`; })).join("");
+  return { main: `<div class="top"><div><h1>Activities</h1><div class="sub">By dates, each week opens Monday and closes Sunday 11:59 pm. You can open or close any week by hand.</div></div></div>
+   <div class="card tscroll"><table><tr><th>Module</th><th>Window</th><th>Submitted</th><th>Status</th><th>Control</th></tr>${rows}</table></div>
+   <small style="color:var(--muted)">"Open now" opens it for students too. A quiz opened by hand has no closing date until you choose "Closed" or "By dates".</small>` };
 }
+window.setOverride = async (key, v) => {
+  const next = { ...OVER.v }; if (v === "auto") delete next[key]; else next[key] = v;
+  try { await setDoc(doc(db, "settings", "weeks"), { state: next }); OVER.v = next; toast("Week " + key.split("-")[1] + " (" + key.split("-")[0] + "th): " + ({ auto: "by dates", open: "open now", closed: "closed" })[v]); render(); }
+  catch (e) { toast("Not saved (" + e.code + "). Publish the new Firestore rules."); render(); }
+};
 function teacherResults() {
   return { main: `<div class="top"><div><h1>Results</h1><div class="sub">Grades of the weekly quizzes, exits and reopening</div></div><div class="right"><button class="btn ghost" onclick="S.allQuiz=null;S.students=null;render()"><i class="fas fa-rotate"></i> Refresh</button></div></div>${teacherWeekly()}` };
 }
