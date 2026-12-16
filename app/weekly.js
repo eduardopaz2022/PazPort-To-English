@@ -20,7 +20,7 @@ window.WEEKLY = {
   practice: [
     { q: "You use it on your bed to stay warm at night.", o: ["scarf", "blanket", "closet", "bottle"], a: 1, h: "A blanket keeps you warm in bed." },
     { q: "Where do you keep your clothes?", o: ["In the bottle", "In the slice", "In the closet", "In the fever"], a: 2, h: "Clothes go in the closet." },
-    { q: "I ___ a student at Citalá.", o: ["is", "am", "are", "be"], a: 1, h: "I am, you are, he/she is." },
+    { q: "I ___ a high school student.", o: ["is", "am", "are", "be"], a: 1, h: "I am, you are, he/she is." },
     { q: "She ___ to school by bus every day.", o: ["go", "goes", "going", "is go"], a: 1, h: "He, she, it: add -s or -es in the simple present." },
     { q: "Choose the correct order.", o: ["I eat always breakfast.", "Always I eat breakfast.", "I always eat breakfast.", "I eat breakfast always."], a: 2, h: "Adverbs of frequency go before the main verb." },
     { q: "My temperature is 39 degrees. I have a ___.", o: ["fever", "slice", "jacket", "closet"], a: 0, h: "A high temperature is a fever." },
